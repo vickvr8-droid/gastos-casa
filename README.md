@@ -47,7 +47,7 @@ git push -u origin main
 - **Agregar**: escribe el gasto y el monto, y pulsa *Agregar*.
 - **Tachar**: marca la casilla cuando ya se pagó (todos lo ven al instante).
 - **Eliminar**: la × a la derecha.
-- **Cambiar de mes**: flechas ‹ ›. En un mes vacío aparece *Copiar gastos del mes anterior*, que trae la misma lista sin tachar.
+- **Períodos**: cada período va del 19 (día de pago) al 18 del mes siguiente. Se cambia con las flechas ‹ ›. En un período vacío aparece *Copiar gastos del período anterior*, que trae la misma lista sin tachar.
 
 ## Ojo
 

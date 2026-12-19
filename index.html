@@ -19,7 +19,7 @@
   h1 { font-size: 1.4rem; margin: 0; }
   .month { display: flex; align-items: center; gap: 6px; }
   .month button { width: 34px; height: 34px; }
-  .month span { min-width: 130px; text-align: center; font-weight: 600; text-transform: capitalize; }
+  .month span { min-width: 190px; text-align: center; font-weight: 600; }
   button {
     font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
     border-radius: 8px; padding: 6px 12px; cursor: pointer;
@@ -66,14 +66,14 @@
   <header>
     <h1>Gastos de la casa</h1>
     <div class="month">
-      <button id="prev" aria-label="Mes anterior">‹</button>
+      <button id="prev" aria-label="Período anterior">‹</button>
       <span id="monthLabel"></span>
-      <button id="next" aria-label="Mes siguiente">›</button>
+      <button id="next" aria-label="Período siguiente">›</button>
     </div>
   </header>
 
   <section class="summary">
-    <div class="stat"><small>Total del mes</small><strong id="total">$0</strong></div>
+    <div class="stat"><small>Total del período</small><strong id="total">$0</strong></div>
     <div class="stat"><small>Pagado</small><strong id="paid">$0</strong></div>
     <div class="stat"><small>Falta</small><strong id="pending">$0</strong></div>
   </section>
@@ -104,7 +104,19 @@ const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
-let current = new Date(); current.setDate(1);
+// Cada período va del día de pago (19) al día anterior del mes siguiente (18).
+// Se guarda con la clave del mes en que empieza: "2026-12" = 19 dic 2026 a 18 ene 2027.
+const DIA_PAGO = 19;
+const hoy = new Date();
+let current = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+if (hoy.getDate() < DIA_PAGO) current.setMonth(current.getMonth() - 1);
+
+function periodLabel(d) {
+  const ini = new Date(d.getFullYear(), d.getMonth(), DIA_PAGO);
+  const fin = new Date(d.getFullYear(), d.getMonth() + 1, DIA_PAGO - 1);
+  const f = (x) => `${x.getDate()} ${x.toLocaleDateString("es-CL", { month: "short" }).replace(".", "")} ${x.getFullYear()}`;
+  return `${f(ini)} – ${f(fin)}`;
+}
 let items = {};      // gastos del mes que se ve
 let store;           // capa de datos (Firebase o local)
 
@@ -153,7 +165,7 @@ function setStatus(text, warn = false) {
 }
 
 function render() {
-  $("monthLabel").textContent = current.toLocaleDateString("es-CL", { month: "long", year: "numeric" });
+  $("monthLabel").textContent = periodLabel(current);
   const entries = Object.entries(items).sort((a, b) => (a[1].creado || 0) - (b[1].creado || 0));
   const list = $("list");
   list.innerHTML = "";
@@ -190,9 +202,9 @@ function render() {
   if (!entries.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.innerHTML = "No hay gastos este mes.<br>";
+    li.innerHTML = "No hay gastos en este período.<br>";
     const copy = document.createElement("button");
-    copy.textContent = "Copiar gastos del mes anterior";
+    copy.textContent = "Copiar gastos del período anterior";
     copy.onclick = copyPrevious;
     li.append(copy);
     list.append(li);
@@ -208,7 +220,7 @@ async function copyPrevious() {
   const prev = new Date(current); prev.setMonth(prev.getMonth() - 1);
   const old = await store.get(monthKey(prev));
   const list = Object.values(old);
-  if (!list.length) { alert("El mes anterior no tiene gastos."); return; }
+  if (!list.length) { alert("El período anterior no tiene gastos."); return; }
   const month = monthKey(current);
   for (const it of list.sort((a, b) => (a.creado || 0) - (b.creado || 0))) {
     await store.add(month, { nombre: it.nombre, monto: it.monto || 0, hecho: false, creado: Date.now() + Math.random() });
