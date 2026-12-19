@@ -44,7 +44,9 @@
   li:first-child { border-top: 0; }
   li input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; flex: none; }
   li .name { flex: 1; }
-  li .amount { font-variant-numeric: tabular-nums; }
+  li .amount { font-variant-numeric: tabular-nums; border: 0; background: none; padding: 4px 6px; }
+  li .amount:hover { background: var(--accent-soft); }
+  li .amount.missing { color: var(--accent); font-size: .9rem; border: 1px dashed var(--accent); }
   li.done .name, li.done .amount { text-decoration: line-through; color: var(--muted); }
   li .del { border: 0; background: none; color: var(--muted); padding: 4px 8px; font-size: 1.1rem; }
   li .del:hover { color: var(--danger); }
@@ -78,8 +80,8 @@
   <div class="progress"><div id="bar"></div></div>
 
   <form id="addForm">
-    <input name="nombre" placeholder="Gasto (ej: Luz)" required autocomplete="off">
-    <input name="monto" placeholder="Monto" inputmode="numeric" autocomplete="off">
+    <input name="nombre" placeholder="Gasto (ej: Luz)" required autocomplete="off" enterkeyhint="next">
+    <input name="monto" placeholder="Monto" inputmode="numeric" autocomplete="off" enterkeyhint="done">
     <button class="primary" type="submit">Agregar</button>
   </form>
 
@@ -168,7 +170,16 @@ function render() {
     cb.setAttribute("aria-label", "Marcar " + it.nombre);
     cb.onchange = () => store.update(monthKey(current), id, { hecho: cb.checked });
     const name = document.createElement("span"); name.className = "name"; name.textContent = it.nombre;
-    const amount = document.createElement("span"); amount.className = "amount"; amount.textContent = monto ? fmt.format(monto) : "";
+    const amount = document.createElement("button");
+    amount.type = "button";
+    amount.className = "amount" + (monto ? "" : " missing");
+    amount.textContent = monto ? fmt.format(monto) : "+ monto";
+    amount.title = "Cambiar monto";
+    amount.onclick = () => {
+      const val = prompt(`Monto de "${it.nombre}":`, monto || "");
+      if (val === null) return;
+      store.update(monthKey(current), id, { monto: Number(val.replace(/[^\d]/g, "")) || 0 });
+    };
     const del = document.createElement("button"); del.className = "del"; del.textContent = "×";
     del.setAttribute("aria-label", "Eliminar " + it.nombre);
     del.onclick = () => { if (confirm(`¿Eliminar "${it.nombre}"?`)) store.remove(monthKey(current), id); };
@@ -213,12 +224,18 @@ function showMonth() {
 $("prev").onclick = () => { current.setMonth(current.getMonth() - 1); showMonth(); };
 $("next").onclick = () => { current.setMonth(current.getMonth() + 1); showMonth(); };
 
+// Enter en el nombre salta al monto en vez de guardar
+$("addForm").nombre.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("addForm").monto.focus(); }
+});
+
 $("addForm").onsubmit = (e) => {
   e.preventDefault();
   const f = e.target;
   const nombre = f.nombre.value.trim();
-  if (!nombre) return;
+  if (!nombre) { f.nombre.focus(); return; }
   const monto = Number(f.monto.value.replace(/[^\d]/g, "")) || 0;
+  if (!monto && !confirm(`"${nombre}" no tiene monto. ¿Agregarlo igual?`)) { f.monto.focus(); return; }
   store.add(monthKey(current), { nombre, monto, hecho: false, creado: Date.now() });
   f.reset(); f.nombre.focus();
 };
