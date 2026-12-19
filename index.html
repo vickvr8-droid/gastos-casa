@@ -39,15 +39,27 @@
   }
   input[name=nombre] { flex: 1; }
   input[name=monto] { width: 120px; }
+  input[name=veces] { width: 64px; }
   ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
   li { display: flex; align-items: center; gap: 12px; padding: 12px; border-top: 1px solid var(--line); }
   li:first-child { border-top: 0; }
   li input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; flex: none; }
-  li .name { flex: 1; }
+  li .name { flex: 1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  li .times {
+    border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-size: .8rem;
+    color: var(--muted); background: none; text-decoration: none;
+  }
+  li .times.multi { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  li .toggle { border: 0; background: none; padding: 4px 6px; color: var(--muted); font-size: 1rem; transition: transform .2s; }
+  li .toggle.open { transform: rotate(180deg); }
+  li .count { font-size: .8rem; color: var(--muted); }
+  li .each { display: block; font-size: .75rem; color: var(--muted); text-align: right; }
+  li.sub { background: #faf9f7; padding: 8px 12px 8px 44px; font-size: .95rem; }
+  li.sub .name { color: var(--muted); }
   li .amount { font-variant-numeric: tabular-nums; border: 0; background: none; padding: 4px 6px; }
   li .amount:hover { background: var(--accent-soft); }
   li .amount.missing { color: var(--accent); font-size: .9rem; border: 1px dashed var(--accent); }
-  li.done .name, li.done .amount { text-decoration: line-through; color: var(--muted); }
+  li.done .label, li.done .amount { text-decoration: line-through; color: var(--muted); }
   li .del { border: 0; background: none; color: var(--muted); padding: 4px 8px; font-size: 1.1rem; }
   li .del:hover { color: var(--danger); }
   .empty { padding: 28px 16px; text-align: center; color: var(--muted); }
@@ -57,7 +69,9 @@
   @media (max-width: 480px) {
     header { flex-direction: column; align-items: flex-start; }
     form { flex-wrap: wrap; }
+    input[name=nombre] { flex: 1 1 100%; }
     input[name=monto] { flex: 1; }
+    input[name=veces] { width: 70px; }
   }
 </style>
 </head>
@@ -81,7 +95,8 @@
 
   <form id="addForm">
     <input name="nombre" placeholder="Gasto (ej: Luz)" required autocomplete="off" enterkeyhint="next">
-    <input name="monto" placeholder="Monto" inputmode="numeric" autocomplete="off" enterkeyhint="done">
+    <input name="monto" placeholder="Monto c/u" inputmode="numeric" autocomplete="off" enterkeyhint="next">
+    <input name="veces" placeholder="×1" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Veces en el período" title="Veces en el período (ej: 4 transferencias)">
     <button class="primary" type="submit">Agregar</button>
   </form>
 
@@ -118,6 +133,8 @@ function periodLabel(d) {
   return `${f(ini)} – ${f(fin)}`;
 }
 let items = {};      // gastos del mes que se ve
+const abiertos = new Set(); // gastos con la lista de pagos desplegada
+const pagosDe = (it, n) => Array.from({ length: n }, (_, i) => !!(it.pagos && it.pagos[i]));
 let store;           // capa de datos (Firebase o local)
 
 // ---------- Capa de datos ----------
@@ -171,32 +188,102 @@ function render() {
   list.innerHTML = "";
 
   let total = 0, paid = 0;
+  const month = monthKey(current);
   for (const [id, it] of entries) {
     const monto = Number(it.monto) || 0;
-    total += monto; if (it.hecho) paid += monto;
+    const veces = Math.max(1, Number(it.veces) || 1);
+    const pagos = veces > 1 ? pagosDe(it, veces) : [!!it.hecho];
+    const hechos = pagos.filter(Boolean).length;
+    const listo = hechos === veces;
+    total += monto * veces; paid += monto * hechos;
 
     const li = document.createElement("li");
-    li.className = it.hecho ? "done" : "";
+    li.className = listo ? "done" : "";
     const cb = document.createElement("input");
-    cb.type = "checkbox"; cb.checked = !!it.hecho;
+    cb.type = "checkbox"; cb.checked = listo;
+    cb.indeterminate = hechos > 0 && !listo;
     cb.setAttribute("aria-label", "Marcar " + it.nombre);
-    cb.onchange = () => store.update(monthKey(current), id, { hecho: cb.checked });
-    const name = document.createElement("span"); name.className = "name"; name.textContent = it.nombre;
+    cb.onchange = () => veces > 1
+      ? store.update(month, id, { pagos: Array(veces).fill(cb.checked), hecho: cb.checked })
+      : store.update(month, id, { hecho: cb.checked });
+
+    const name = document.createElement("span"); name.className = "name";
+    const label = document.createElement("span"); label.className = "label"; label.textContent = it.nombre;
+    const times = document.createElement("button");
+    times.type = "button"; times.className = "times" + (veces > 1 ? " multi" : "");
+    times.textContent = "×" + veces; times.title = "Cambiar cuántas veces se paga en el período";
+    times.onclick = () => {
+      const val = prompt(`¿Cuántas veces se paga "${it.nombre}" en el período?`, veces);
+      if (val === null) return;
+      const n = Math.min(31, Math.max(1, parseInt(val, 10) || 1));
+      const nuevos = Array.from({ length: n }, (_, i) => !!pagos[i]);
+      if (n > 1) abiertos.add(id);
+      store.update(month, id, n > 1
+        ? { veces: n, pagos: nuevos, hecho: nuevos.every(Boolean) }
+        : { veces: 1, pagos: null, hecho: !!pagos[0] });
+    };
+    name.append(label, times);
+    if (veces > 1) {
+      const count = document.createElement("span"); count.className = "count";
+      count.textContent = `${hechos} de ${veces}`;
+      name.append(count);
+    }
+
     const amount = document.createElement("button");
     amount.type = "button";
     amount.className = "amount" + (monto ? "" : " missing");
-    amount.textContent = monto ? fmt.format(monto) : "+ monto";
+    amount.textContent = monto ? fmt.format(monto * veces) : "+ monto";
+    if (monto && veces > 1) {
+      const each = document.createElement("small"); each.className = "each";
+      each.textContent = `${fmt.format(monto)} c/u`;
+      amount.append(each);
+    }
     amount.title = "Cambiar monto";
     amount.onclick = () => {
-      const val = prompt(`Monto de "${it.nombre}":`, monto || "");
+      const val = prompt(veces > 1 ? `Monto de cada pago de "${it.nombre}":` : `Monto de "${it.nombre}":`, monto || "");
       if (val === null) return;
-      store.update(monthKey(current), id, { monto: Number(val.replace(/[^\d]/g, "")) || 0 });
+      store.update(month, id, { monto: Number(val.replace(/[^\d]/g, "")) || 0 });
     };
+
     const del = document.createElement("button"); del.className = "del"; del.textContent = "×";
     del.setAttribute("aria-label", "Eliminar " + it.nombre);
-    del.onclick = () => { if (confirm(`¿Eliminar "${it.nombre}"?`)) store.remove(monthKey(current), id); };
-    li.append(cb, name, amount, del);
+    del.onclick = () => { if (confirm(`¿Eliminar "${it.nombre}"?`)) store.remove(month, id); };
+
+    li.append(cb, name, amount);
+    if (veces > 1) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "toggle" + (abiertos.has(id) ? " open" : "");
+      toggle.textContent = "⌄";
+      toggle.setAttribute("aria-label", (abiertos.has(id) ? "Ocultar" : "Ver") + " pagos de " + it.nombre);
+      toggle.setAttribute("aria-expanded", abiertos.has(id));
+      toggle.onclick = () => { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); render(); };
+      li.append(toggle);
+    }
+    li.append(del);
     list.append(li);
+
+    if (veces > 1 && abiertos.has(id)) {
+      pagos.forEach((hecho, i) => {
+        const sub = document.createElement("li");
+        sub.className = "sub" + (hecho ? " done" : "");
+        const scb = document.createElement("input");
+        scb.type = "checkbox"; scb.checked = hecho;
+        scb.setAttribute("aria-label", `Marcar pago ${i + 1} de ${it.nombre}`);
+        scb.onchange = () => {
+          const nuevos = pagos.slice(); nuevos[i] = scb.checked;
+          store.update(month, id, { pagos: nuevos, hecho: nuevos.every(Boolean) });
+        };
+        const sname = document.createElement("span"); sname.className = "name";
+        const slabel = document.createElement("span"); slabel.className = "label";
+        slabel.textContent = `Pago ${i + 1}`;
+        sname.append(slabel);
+        const samount = document.createElement("span"); samount.className = "amount";
+        samount.textContent = monto ? fmt.format(monto) : "";
+        sub.append(scb, sname, samount);
+        list.append(sub);
+      });
+    }
   }
 
   if (!entries.length) {
@@ -223,7 +310,7 @@ async function copyPrevious() {
   if (!list.length) { alert("El período anterior no tiene gastos."); return; }
   const month = monthKey(current);
   for (const it of list.sort((a, b) => (a.creado || 0) - (b.creado || 0))) {
-    await store.add(month, { nombre: it.nombre, monto: it.monto || 0, hecho: false, creado: Date.now() + Math.random() });
+    await store.add(month, { nombre: it.nombre, monto: it.monto || 0, veces: Math.max(1, Number(it.veces) || 1), hecho: false, creado: Date.now() + Math.random() });
   }
 }
 
@@ -240,6 +327,9 @@ $("next").onclick = () => { current.setMonth(current.getMonth() + 1); showMonth(
 $("addForm").nombre.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); $("addForm").monto.focus(); }
 });
+$("addForm").monto.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("addForm").veces.focus(); }
+});
 
 $("addForm").onsubmit = (e) => {
   e.preventDefault();
@@ -248,7 +338,8 @@ $("addForm").onsubmit = (e) => {
   if (!nombre) { f.nombre.focus(); return; }
   const monto = Number(f.monto.value.replace(/[^\d]/g, "")) || 0;
   if (!monto && !confirm(`"${nombre}" no tiene monto. ¿Agregarlo igual?`)) { f.monto.focus(); return; }
-  store.add(monthKey(current), { nombre, monto, hecho: false, creado: Date.now() });
+  const veces = Math.min(31, Math.max(1, parseInt(f.veces.value.replace(/[^\d]/g, ""), 10) || 1));
+  store.add(monthKey(current), { nombre, monto, veces, hecho: false, creado: Date.now() });
   f.reset(); f.nombre.focus();
 };
 
