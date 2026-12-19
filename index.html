@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gastos de la casa</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --text: #1f2328; --muted: #6b7280;
+    --line: #e5e3de; --accent: #2f6f4f; --accent-soft: #e6f0ea; --danger: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.4;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  .month { display: flex; align-items: center; gap: 6px; }
+  .month button { width: 34px; height: 34px; }
+  .month span { min-width: 130px; text-align: center; font-weight: 600; text-transform: capitalize; }
+  button {
+    font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { border-color: #c9c6bf; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stat small { color: var(--muted); display: block; font-size: .8rem; }
+  .stat strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+  .progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 20px; }
+  .progress div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  form { display: flex; gap: 8px; margin-bottom: 16px; }
+  input {
+    font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    background: var(--card); min-width: 0;
+  }
+  input[name=nombre] { flex: 1; }
+  input[name=monto] { width: 120px; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  li { display: flex; align-items: center; gap: 12px; padding: 12px; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; flex: none; }
+  li .name { flex: 1; }
+  li .amount { font-variant-numeric: tabular-nums; }
+  li.done .name, li.done .amount { text-decoration: line-through; color: var(--muted); }
+  li .del { border: 0; background: none; color: var(--muted); padding: 4px 8px; font-size: 1.1rem; }
+  li .del:hover { color: var(--danger); }
+  .empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+  .empty button { margin-top: 10px; }
+  .status { margin-top: 16px; font-size: .85rem; color: var(--muted); text-align: center; }
+  .status.warn { color: var(--danger); }
+  @media (max-width: 480px) {
+    header { flex-direction: column; align-items: flex-start; }
+    form { flex-wrap: wrap; }
+    input[name=monto] { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Gastos de la casa</h1>
+    <div class="month">
+      <button id="prev" aria-label="Mes anterior">‹</button>
+      <span id="monthLabel"></span>
+      <button id="next" aria-label="Mes siguiente">›</button>
+    </div>
+  </header>
+
+  <section class="summary">
+    <div class="stat"><small>Total del mes</small><strong id="total">$0</strong></div>
+    <div class="stat"><small>Pagado</small><strong id="paid">$0</strong></div>
+    <div class="stat"><small>Falta</small><strong id="pending">$0</strong></div>
+  </section>
+  <div class="progress"><div id="bar"></div></div>
+
+  <form id="addForm">
+    <input name="nombre" placeholder="Gasto (ej: Luz)" required autocomplete="off">
+    <input name="monto" placeholder="Monto" inputmode="numeric" autocomplete="off">
+    <button class="primary" type="submit">Agregar</button>
+  </form>
+
+  <ul id="list"></ul>
+  <p class="status" id="status">Conectando…</p>
+</main>
+
+<script type="module">
+// ============================================================
+// 1) PEGA AQUÍ LA CONFIGURACIÓN DE TU PROYECTO DE FIREBASE
+//    (ver README.md). Si la dejas vacía, la página funciona
+//    solo en tu navegador, sin compartir los datos.
+// ============================================================
+const firebaseConfig = {
+  databaseURL: "https://gastos-casa-perpetua-default-rtdb.firebaseio.com",
+  projectId: "gastos-casa-perpetua"
+};
+
+const $ = (id) => document.getElementById(id);
+const fmt = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
+const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+
+let current = new Date(); current.setDate(1);
+let items = {};      // gastos del mes que se ve
+let store;           // capa de datos (Firebase o local)
+
+// ---------- Capa de datos ----------
+async function firebaseStore() {
+  const { initializeApp } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js");
+  const db = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js");
+  const database = db.getDatabase(initializeApp(firebaseConfig));
+  let unsub = null;
+  const r = (path) => db.ref(database, path);
+  return {
+    shared: true,
+    watch(month, cb) {
+      if (unsub) unsub();
+      unsub = db.onValue(r(`meses/${month}`), (snap) => cb(snap.val() || {}),
+        (err) => setStatus("Error al leer: " + err.message, true));
+    },
+    add(month, item) { return db.set(db.push(r(`meses/${month}`)), item); },
+    update(month, id, data) { return db.update(r(`meses/${month}/${id}`), data); },
+    remove(month, id) { return db.remove(r(`meses/${month}/${id}`)); },
+    async get(month) { return (await db.get(r(`meses/${month}`))).val() || {}; },
+  };
+}
+
+function localStore() {
+  const KEY = "gastos-casa";
+  const load = () => JSON.parse(localStorage.getItem(KEY) || "{}");
+  const save = (d) => localStorage.setItem(KEY, JSON.stringify(d));
+  let listener = null, watching = null;
+  const emit = () => listener && listener(load()[watching] || {});
+  const edit = (fn) => { const d = load(); fn(d); save(d); emit(); };
+  return {
+    shared: false,
+    watch(month, cb) { watching = month; listener = cb; emit(); },
+    add(month, item) { edit((d) => { (d[month] ||= {})[crypto.randomUUID()] = item; }); },
+    update(month, id, data) { edit((d) => Object.assign(d[month][id], data)); },
+    remove(month, id) { edit((d) => { delete d[month][id]; }); },
+    async get(month) { return load()[month] || {}; },
+  };
+}
+
+// ---------- Interfaz ----------
+function setStatus(text, warn = false) {
+  $("status").textContent = text;
+  $("status").className = "status" + (warn ? " warn" : "");
+}
+
+function render() {
+  $("monthLabel").textContent = current.toLocaleDateString("es-CL", { month: "long", year: "numeric" });
+  const entries = Object.entries(items).sort((a, b) => (a[1].creado || 0) - (b[1].creado || 0));
+  const list = $("list");
+  list.innerHTML = "";
+
+  let total = 0, paid = 0;
+  for (const [id, it] of entries) {
+    const monto = Number(it.monto) || 0;
+    total += monto; if (it.hecho) paid += monto;
+
+    const li = document.createElement("li");
+    li.className = it.hecho ? "done" : "";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = !!it.hecho;
+    cb.setAttribute("aria-label", "Marcar " + it.nombre);
+    cb.onchange = () => store.update(monthKey(current), id, { hecho: cb.checked });
+    const name = document.createElement("span"); name.className = "name"; name.textContent = it.nombre;
+    const amount = document.createElement("span"); amount.className = "amount"; amount.textContent = monto ? fmt.format(monto) : "";
+    const del = document.createElement("button"); del.className = "del"; del.textContent = "×";
+    del.setAttribute("aria-label", "Eliminar " + it.nombre);
+    del.onclick = () => { if (confirm(`¿Eliminar "${it.nombre}"?`)) store.remove(monthKey(current), id); };
+    li.append(cb, name, amount, del);
+    list.append(li);
+  }
+
+  if (!entries.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.innerHTML = "No hay gastos este mes.<br>";
+    const copy = document.createElement("button");
+    copy.textContent = "Copiar gastos del mes anterior";
+    copy.onclick = copyPrevious;
+    li.append(copy);
+    list.append(li);
+  }
+
+  $("total").textContent = fmt.format(total);
+  $("paid").textContent = fmt.format(paid);
+  $("pending").textContent = fmt.format(total - paid);
+  $("bar").style.width = total ? (paid / total * 100) + "%" : "0";
+}
+
+async function copyPrevious() {
+  const prev = new Date(current); prev.setMonth(prev.getMonth() - 1);
+  const old = await store.get(monthKey(prev));
+  const list = Object.values(old);
+  if (!list.length) { alert("El mes anterior no tiene gastos."); return; }
+  const month = monthKey(current);
+  for (const it of list.sort((a, b) => (a.creado || 0) - (b.creado || 0))) {
+    await store.add(month, { nombre: it.nombre, monto: it.monto || 0, hecho: false, creado: Date.now() + Math.random() });
+  }
+}
+
+function showMonth() {
+  items = {};
+  render();
+  store.watch(monthKey(current), (data) => { items = data; render(); });
+}
+
+$("prev").onclick = () => { current.setMonth(current.getMonth() - 1); showMonth(); };
+$("next").onclick = () => { current.setMonth(current.getMonth() + 1); showMonth(); };
+
+$("addForm").onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const nombre = f.nombre.value.trim();
+  if (!nombre) return;
+  const monto = Number(f.monto.value.replace(/[^\d]/g, "")) || 0;
+  store.add(monthKey(current), { nombre, monto, hecho: false, creado: Date.now() });
+  f.reset(); f.nombre.focus();
+};
+
+// ---------- Inicio ----------
+try {
+  store = firebaseConfig.databaseURL ? await firebaseStore() : localStore();
+  setStatus(store.shared
+    ? "Sincronizado: todos ven los mismos cambios."
+    : "Modo local: los cambios solo se guardan en este navegador. Configura Firebase para compartir.",
+    !store.shared);
+} catch (err) {
+  store = localStore();
+  setStatus("No se pudo conectar a Firebase (" + err.message + "). Usando modo local.", true);
+}
+showMonth();
+</script>
+</body>
+</html>
